@@ -1,4 +1,202 @@
 \chapter{Realisatie en uitwerking}
 \label{ch:realisatie}
 
-\lipsum[76-80]
+In dit hoofdstuk wordt de praktische uitwerking van de Proof of Concept (PoC) beschreven, voortbouwend op de vier fasen uit de methodologie. Eerst worden de vereisten vastgelegd (sectie~\ref{sec:vereisten}) en wordt de huidige werking besproken (sectie~\ref{sec:huidige-situatie}). Op basis daarvan worden de filter- en bewaarregels opgesteld (sectie~\ref{sec:filterregels}) en wordt een architectuur op Microsoft Azure voorgesteld (sectie~\ref{sec:architectuur}). Tot slot komen de implementatie, de testopzet en de kostenraming aan bod (secties~\ref{sec:implementatie} tot en met~\ref{sec:kosten}).
+
+\section{Privacy- en beheervereisten}
+\label{sec:vereisten}
+
+Videobeelden waarop studenten, docenten en simulanten herkenbaar in beeld komen, zijn persoonsgegevens in de zin van de Algemene Verordening Gegevensbescherming (AVG/GDPR). Dit geldt ook voor de stemmen die op de opnames te horen zijn. Een cloudoplossing moet daarom rekening houden met de rechtsgrond voor verwerking, dataminimalisatie, opslagbeperking en beveiliging. Deze randvoorwaarden zijn vertaald naar concrete vereisten en geprioriteerd volgens de MoSCoW-methode (zie Tabel~\ref{tab:moscow-vereisten}).
+
+\begin{table}[htbp]
+  \centering
+  \caption{Overzicht van de belangrijkste vereisten volgens de MoSCoW-methode.}
+  \label{tab:moscow-vereisten}
+  \footnotesize
+  \begin{tabularx}{\textwidth}{@{} l X l X @{}}
+    \toprule
+    \textbf{ID} & \textbf{Vereiste} & \textbf{Prioriteit} & \textbf{Toelichting} \\
+    \midrule
+    REQ-01 & Enkel opnames met een geregistreerde toestemmingsreferentie worden geüpload. & Must have & Controle vóór de overdracht naar Azure. \\
+    \addlinespace
+    REQ-02 & Niet-relevante of onvolledige opnames worden niet geüpload. & Must have & Dataminimalisatie aan de bron. \\
+    \addlinespace
+    REQ-03 & Onderwijsdata en onderzoeksdata worden gescheiden bewaard. & Must have & Aparte containers met eigen bewaarregels. \\
+    \addlinespace
+    REQ-04 & Opnames worden na de bewaartermijn automatisch verwijderd. & Must have & Via Azure Lifecycle Management. \\
+    \addlinespace
+    REQ-05 & Data is versleuteld tijdens de overdracht en in rust. & Must have & HTTPS bij de upload en server-side encryptie in Azure. \\
+    \addlinespace
+    REQ-06 & Data wordt opgeslagen binnen de Europese Unie. & Must have & Keuze voor een Europese Azure-regio. \\
+    \addlinespace
+    REQ-07 & Toegang wordt beperkt volgens het principe van minimale rechten. & Must have & Rollen via Microsoft Entra ID (RBAC). \\
+    \addlinespace
+    REQ-08 & Onderzoeksdata verhuist automatisch naar een goedkopere opslaglaag. & Should have & Overgang op basis van leeftijd. \\
+    \addlinespace
+    REQ-09 & Uploads, raadplegingen en verwijderingen worden gelogd. & Should have & Diagnostische logging via Azure Monitor. \\
+    \addlinespace
+    REQ-10 & Opnames kunnen bij intrekking van toestemming teruggevonden en verwijderd worden. & Must have & Zoeken op blob index tags. \\
+    \addlinespace
+    REQ-11 & Extra netwerk- en sleutelbeveiliging. & Could have & Private Endpoints en Key Vault als mogelijke uitbreiding. \\
+    \addlinespace
+    REQ-12 & Automatische gezichtsherkenning of anonimisering met AI. & Won't have & Buiten de scope van deze bachelorproef. \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+De rechtsgrond, de bewaartermijnen en de aanpassingen aan het toestemmingsformulier moeten vóór een eventuele ingebruikname nog bevestigd worden door de Data Protection Officer (DPO) van HOGENT.
+
+\section{Huidige situatie en datastromen}
+\label{sec:huidige-situatie}
+
+Zoals beschreven in de inleiding, steunt de technische opzet in het Zorglab onder meer op Noldus VISO, Axis-camera's en Microsoft Teams. Daarnaast bestaat CueCam, een webapplicatie voor cameraregie, ontwikkeld door co-promotor T.~Cuelenaere. Voor deze uitwerking worden de opnames van CueCam als bron genomen. Uit de analyse van de broncode blijkt dat de applicatie opnames lokaal verwerkt en bewaart, zonder koppeling met een cloudopslag (zie Figuur~\ref{fig:huidige-datastroom}).
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[
+    node distance=7mm,
+    blok/.style={draw, rounded corners, align=center, text width=6cm, minimum height=10mm, font=\small},
+    pijl/.style={-{Stealth}, thick}]
+    \node[blok] (cam) {Camera's\\(Axis, ONVIF, USB)};
+    \node[blok, below=of cam] (pc) {CueCam-pc\\verwerking met FFmpeg};
+    \node[blok, below=of pc] (opslag) {Lokale opslag\\MP4-bestanden en logboek};
+    \node[blok, below=of opslag] (weg) {Automatische verwijdering\\na de bewaartermijn};
+    \draw[pijl] (cam) -- (pc);
+    \draw[pijl] (pc) -- (opslag);
+    \draw[pijl] (opslag) -- (weg);
+  \end{tikzpicture}
+  \caption{Vereenvoudigde weergave van de huidige datastroom van CueCam.}
+  \label{fig:huidige-datastroom}
+\end{figure}
+
+De opnamefunctie staat standaard uitgeschakeld. Om een opname te starten zijn een opnamecode, een toestemmingsreferentie en een bevestiging van de toestemming nodig. In het logboek worden onder meer het profiel, de ruimte, de toestemmingsreferentie, de duur en de bestandsnamen bijgehouden. Per camera wordt een afzonderlijk MP4-bestand weggeschreven van ongeveer 0,5 tot 2~GB per uur. Een sessie van twee uur met drie camera's levert dus naar schatting 3 tot 12~GB op.
+
+Voor de opslag brengt deze werkwijze enkele knelpunten met zich mee:
+\begin{itemize}
+  \item \textbf{Beperkte opslagcapaciteit:} De opnames staan op de schijf van één computer, die bij intensief gebruik vol kan raken.
+  \item \textbf{Geen versleuteling van de video's:} De MP4-bestanden zijn toegankelijk voor beheerders van de computer of voor wie fysiek over de schijf beschikt.
+  \item \textbf{Geen uitdrukkelijk onderscheid per doel:} Bewaartermijnen worden per profiel ingesteld, maar er wordt niet geregistreerd of een opname voor onderwijs of onderzoek dient.
+  \item \textbf{Beperkt toestemmingsbeheer:} De toestemmingsreferentie is een vrij tekstveld zonder koppeling aan individuele deelnemers. Bovendien vermeldt het sjabloon van het toestemmingsformulier dat opnames niet in de cloud staan.
+\end{itemize}
+
+\section{Regelgebaseerd filter- en retentiemodel}
+\label{sec:filterregels}
+
+Azure Lifecycle Management werkt enkel op bestanden die al in de cloud staan. Om dataminimalisatie toe te passen, gebeurt de filtering daarom in twee stappen: eerst lokaal vóór de upload en daarna automatisch binnen Azure.
+
+\subsection{Filtering vóór de upload}
+
+Een uploadscript op de opname-pc controleert op basis van \texttt{logboek.jsonl} welke opnames in aanmerking komen. Een opname wordt enkel doorgestuurd wanneer ze afgerond is, een toestemmingsreferentie bevat en gekoppeld is aan een profiel voor onderwijs of onderzoek. Hiervoor worden in CueCam afzonderlijke profielen aangemaakt. Het script kan enkel nagaan of er een referentie ingevuld is, niet of de toestemming inhoudelijk geldig is.
+
+Tijdens de upload kent het script \emph{blob index tags} toe, namelijk \texttt{doel}, \texttt{profiel}, \texttt{opnamedatum} en \texttt{toestemming\_ref}. Omdat deze tags slechts bepaalde tekens toelaten, moet het script de vrij ingevulde referentie eerst omzetten naar een geldige waarde.
+
+\subsection{Opslaglagen en bewaartermijnen}
+
+Op basis van het doel komt een opname terecht in een aparte container met bijhorende regels (zie Tabel~\ref{tab:retentieregels}).
+
+\begin{table}[htbp]
+  \centering
+  \caption{Voorgestelde opslaglagen en bewaarregels per doel.}
+  \label{tab:retentieregels}
+  \footnotesize
+  \begin{tabularx}{\textwidth}{@{} l l l X X @{}}
+    \toprule
+    \textbf{Doel} & \textbf{Container} & \textbf{Startlaag} & \textbf{Overgang} & \textbf{Verwijdering} \\
+    \midrule
+    Onderwijs & \texttt{onderwijs-opnames} & Hot & Geen & Na 14 dagen (voorstel) \\
+    \addlinespace
+    Onderzoek & \texttt{onderzoek-opnames} & Hot & Cool na 30 dagen, eventueel Cold na 90 dagen & Volgens het onderzoeksprotocol (bv. 365 dagen) \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Onderwijsopnames blijven in de Hot Tier. De Cool en Cold Tier hanteren namelijk een minimale bewaarduur van respectievelijk 30 en 90 dagen, waardoor vroegtijdig verwijderen extra kosten met zich meebrengt. Daarnaast is het belangrijk dat opnames op de dag zelf worden geüpload. Azure berekent de leeftijd van een bestand immers niet vanaf de opnamedatum, maar vanaf de aanmaak of laatste wijziging in de cloud.
+
+\section{Cloudarchitectuur op Microsoft Azure}
+\label{sec:architectuur}
+
+De voorgestelde architectuur combineert een lokaal uploadscript met beheerde diensten binnen een Europese Azure-regio (zie Figuur~\ref{fig:azure-architectuur}).
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[
+    node distance=9mm and 6mm,
+    blok/.style={draw, rounded corners, align=center, text width=5.4cm, minimum height=11mm, font=\small},
+    klein/.style={blok, text width=4.6cm},
+    pijl/.style={-{Stealth}, thick}]
+    \node[blok] (bron) {CueCam\\MP4-bestanden en logboek};
+    \node[blok, below=of bron] (script) {Uploadscript met AzCopy\\filteren en index tags toevoegen};
+    \node[blok, below=of script] (account) {Azure Storage Account\\EU-regio, GPv2, LRS};
+    \node[klein, below left=12mm and -22mm of account] (ow) {Container onderwijs\\verwijderen na 14 dagen};
+    \node[klein, below right=12mm and -22mm of account] (oz) {Container onderzoek\\Cool na 30 dagen,\\later verwijderen};
+    \node[blok, text width=2.6cm, right=of account] (mon) {Azure Monitor\\logging};
+    \draw[pijl] (bron) -- (script);
+    \draw[pijl] (script) -- node[right, font=\footnotesize] {HTTPS en Entra ID} (account);
+    \draw[pijl] (account.south) -- ++(0,-5mm) -| (ow.north);
+    \draw[pijl] (account.south) -- ++(0,-5mm) -| (oz.north);
+    \draw[pijl, dashed] (account) -- (mon);
+  \end{tikzpicture}
+  \caption{Overzicht van de voorgestelde Azure-architectuur.}
+  \label{fig:azure-architectuur}
+\end{figure}
+
+Binnen deze architectuur worden de volgende keuzes gemaakt:
+\begin{itemize}
+  \item \textbf{Storage Account:} Een General-Purpose v2-account met LRS biedt centrale opslag met standaard server-side encryptie (AES-256). Er wordt gekozen voor een \emph{flat namespace}, omdat Lifecycle Management enkel daarbij op blob index tags kan filteren.
+  \item \textbf{Containers en index tags:} Onderwijs- en onderzoeksopnames worden gescheiden en kunnen gericht teruggevonden en verwijderd worden.
+  \item \textbf{Lifecycle Management:} De overgang tussen opslaglagen en de verwijdering verlopen automatisch. De regels worden periodiek uitgevoerd, waardoor een actie niet onmiddellijk plaatsvindt. \emph{Soft delete} en \emph{versioning} worden bewust ingesteld, zodat verwijderde video's niet onbedoeld bewaard blijven.
+  \item \textbf{Microsoft Entra ID en Azure Monitor:} Deze diensten regelen de toegangsrechten en voorzien logging voor opvolging.
+\end{itemize}
+
+Een verwijdering in CueCam heeft geen effect op de kopie in Azure. Bij intrekking van toestemming moeten daarom beide locaties gecontroleerd worden.
+
+\section{Implementatie van de Proof of Concept}
+\label{sec:implementatie}
+
+De PoC wordt opgebouwd in vier stappen:
+\begin{enumerate}
+  \item \textbf{Azure-omgeving opzetten:} Aanmaken van een Resource Group en een Storage Account met twee containers in een EU-regio.
+  \item \textbf{Toegangsbeheer configureren:} Toekennen van rollen via Microsoft Entra ID. Voor het schrijven van index tags volstaat de rol \emph{Storage Blob Data Contributor} niet. In de PoC wordt daarom \emph{Storage Blob Data Owner} gebruikt; voor productie is een beperktere aangepaste rol aangewezen.
+  \item \textbf{Uploadscript uitwerken:} Een lokaal script leest het logboek uit, filtert de opnames en uploadt goedgekeurde testbestanden met de juiste tags via AzCopy.
+  \item \textbf{Lifecycle-regels instellen:} Configureren van regels in JSON-formaat die op basis van container en index tags bestanden verplaatsen of verwijderen.
+\end{enumerate}
+
+\emph{Opmerking bij deze draftversie: de configuratie, scriptfragmenten en schermafbeeldingen worden in de volgende fase toegevoegd.}
+
+\section{Testopzet en validatie}
+\label{sec:testen}
+
+De PoC wordt getest met testvideo's zonder herkenbare personen en met fictieve logboekregels, zodat er geen echte persoonsgegevens verwerkt worden. Tabel~\ref{tab:testplan} geeft een overzicht van de geplande testgevallen.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Geplande testscenario's voor de Proof of Concept.}
+  \label{tab:testplan}
+  \footnotesize
+  \begin{tabularx}{\textwidth}{@{} l X X l @{}}
+    \toprule
+    \textbf{ID} & \textbf{Scenario} & \textbf{Verwacht resultaat} & \textbf{Status} \\
+    \midrule
+    TC-01 & Opname zonder toestemmingsreferentie. & Het bestand wordt niet geüpload. & Gepland \\
+    \addlinespace
+    TC-02 & Goedgekeurde onderwijsopname. & Upload naar \texttt{onderwijs-opnames} (Hot) met juiste tags. & Gepland \\
+    \addlinespace
+    TC-03 & Goedgekeurde onderzoeksopname. & Upload naar \texttt{onderzoek-opnames} (Hot) met juiste tags. & Gepland \\
+    \addlinespace
+    TC-04 & Uitvoering van de lifecycle-regels met verkorte testtermijnen. & Bestanden worden volgens de regels verplaatst of verwijderd. & Gepland \\
+    \addlinespace
+    TC-05 & Toegang met een onbevoegd account. & De toegang wordt geweigerd. & Gepland \\
+    \addlinespace
+    TC-06 & Intrekking van toestemming. & De opname wordt via haar tag teruggevonden en verwijderd. & Gepland \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+De waargenomen resultaten en eventuele bijsturingen worden na uitvoering van de testen aangevuld.
+
+\section{Kostenraming}
+\label{sec:kosten}
+
+Naast privacy en beveiliging speelt kostenefficiëntie een centrale rol in dit onderzoek. De maandelijkse kost hangt vooral af van het opgeslagen datavolume, de gekozen opslaglaag, het aantal lees- en schrijfbewerkingen en eventuele kosten voor vroegtijdige verwijdering of dataverkeer.
+
+Door onderwijsopnames na een korte periode te verwijderen en onderzoeksopnames na 30 dagen naar een goedkopere laag te verplaatsen, wordt verwacht dat de opslagkosten beperkt blijven. In de verdere uitwerking wordt dit nagegaan door het voorgestelde model te vergelijken met opslag zonder opschoning in de Hot Tier, op basis van de actuele Azure-tarieven en de verwachte sessieaantallen in het Zorglab.

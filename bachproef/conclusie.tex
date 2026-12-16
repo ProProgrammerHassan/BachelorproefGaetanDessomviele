@@ -2,9 +2,6 @@
 %% Conclusie
 %%=============================================================================
 
-\chapter{Conclusie}%
-\label{ch:conclusie}
-
 % TODO: Trek een duidelijke conclusie, in de vorm van een antwoord op de
 % onderzoeksvra(a)g(en). Wat was jouw bijdrage aan het onderzoeksdomein en
 % hoe biedt dit meerwaarde aan het vakgebied/doelgroep? 
@@ -14,5 +11,38 @@
 % Heeft het onderzoek geleid tot nieuwe vragen die uitnodigen tot verder 
 %onderzoek?
 
-\lipsum[76-80]
+\chapter{Conclusie}
+\label{ch:conclusie}
+
+Deze bachelorproef vertrok vanuit een concreet knelpunt in het Zorglab van HOGENT. Opnames van simulatieoefeningen worden vandaag lokaal bewaard, terwijl het om persoonsgegevens gaat die goed beveiligd en niet langer dan nodig bijgehouden mogen worden. De hoofdonderzoeksvraag luidde: ``Hoe kan een kostenefficiënte en GDPR-conforme cloudarchitectuur op Microsoft Azure worden ontworpen en als Proof of Concept worden uitgewerkt voor de opslag van Zorglab-simulatiedata, rekening houdend met dataminimalisatie en regelgebaseerde filtering?''
+
+In dit hoofdstuk worden eerst de deelvragen beantwoord, waarna de hoofdvraag, de beperkingen en de volgende stappen aan bod komen. De Proof of Concept is op dit moment nog niet uitgevoerd. De conclusies over de werking van de oplossing zijn daarom voorlopig.
+
+\section{Antwoorden op de deelvragen}
+
+\subsection{Huidige praktijk en brondata}
+In het Zorglab worden opnames gemaakt met CueCam. Per camera ontstaat een MP4-bestand, dat lokaal op de opname-pc wordt bewaard. De omvang wordt geschat op 0,5 tot 2~GB per camera per uur. De voornaamste knelpunten zijn de beperkte opslagcapaciteit van één computer, het ontbreken van versleuteling van de videobestanden en het ontbreken van een centrale opslag.
+
+\subsection{Privacy en GDPR}
+Videobeelden waarop personen herkenbaar zijn, vallen onder de AVG. Voor de verwerking is een geldige rechtsgrond nodig en moet rekening gehouden worden met dataminimalisatie, opslagbeperking, beveiliging en de rechten van betrokkenen. Toestemming is in een onderwijscontext niet vanzelfsprekend vrij gegeven. De rechtsgrond en de bewaartermijnen moeten daarom nog door de DPO bevestigd worden. Ook het toestemmingsformulier moet worden aangepast voordat opnames naar de cloud mogen.
+
+\subsection{Dataminimalisatie}
+Niet elke opname hoeft naar de cloud. In het voorgestelde model wordt een opname enkel doorgestuurd wanneer ze afgerond is, een toestemmingsreferentie bevat en een duidelijk doel heeft: onderwijs of onderzoek. Die controle gebeurt vóór de upload, omdat Azure pas kan ingrijpen nadat een bestand al in de cloud staat. Of een toestemming inhoudelijk geldig is, kan een script niet beoordelen. Die verantwoordelijkheid blijft bij de betrokken medewerkers.
+
+\subsection{Cloudarchitectuur}
+De voorgestelde architectuur maakt gebruik van Azure Blob Storage binnen een Europese regio, met aparte containers voor onderwijs- en onderzoeksopnames. Toegang wordt geregeld via Microsoft Entra ID en blob index tags maken het mogelijk om opnames terug te vinden. Voor korte onderwijsopnames is de Hot Tier het meest aangewezen. Onderzoeksdata kan na verloop van tijd naar een goedkopere laag verhuizen.
+
+\subsection{Automatisering en Proof of Concept}
+Azure Lifecycle Management biedt de mogelijkheid om bestanden op basis van leeftijd, pad en index tags automatisch te verplaatsen of te verwijderen. In het ontwerp worden onderwijsopnames na 14 dagen verwijderd en onderzoeksopnames na 30 dagen naar de Cool Tier verplaatst. Deze regels en de bijhorende testgevallen zijn uitgewerkt op papier, maar moeten nog in Azure geconfigureerd en gevalideerd worden.
+
+\section{Antwoord op de hoofdonderzoeksvraag}
+Een kostenefficiënte en privacybewuste opslag van Zorglab-simulatiedata kan worden opgebouwd in drie stappen. Eerst wordt aan de bron gefilterd welke opnames naar de cloud mogen. Vervolgens worden deze gescheiden per doel opgeslagen met beperkte toegangsrechten. Tot slot zorgen automatische regels ervoor dat data niet langer of duurder bewaard wordt dan nodig.
+
+Hierbij is het belangrijk te benadrukken dat technologie alleen niet volstaat om aan de AVG te voldoen. Duidelijke afspraken over toestemming, bewaartermijnen en verantwoordelijkheden blijven noodzakelijk.
+
+\section{Beperkingen}
+Dit onderzoek kent enkele beperkingen. De Proof of Concept is nog niet getest, de datavolumes en kosten zijn niet op basis van metingen bepaald en de bewaartermijnen zijn enkel voorstellen. Daarnaast richt de uitwerking zich op opnames van CueCam, waardoor ze niet zonder meer toepasbaar is op andere opnamesystemen.
+
+\section{Volgende stappen}
+In de volgende fase wordt de Azure-omgeving opgezet, het uploadscript uitgewerkt en worden de testgevallen uitgevoerd met testvideo's zonder herkenbare personen. Daarna kan een kostenraming worden gemaakt op basis van de actuele tarieven en het werkelijke aantal opnames. Als mogelijke uitbreidingen komen een privaat netwerk, uitgebreidere logging en een koppeling tussen toestemming en individuele deelnemers in aanmerking.
 
